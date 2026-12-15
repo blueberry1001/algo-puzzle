@@ -13,3 +13,6 @@ binding = "DB"
 database_name = "algo-studio-content"
 database_id = "684d2d72-1bd6-428d-bde2-5214194a8981"
 migrations_dir = "migrations"
+
+[triggers]
+crons = ["15 18 * * *"]

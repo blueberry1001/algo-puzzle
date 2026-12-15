@@ -12,7 +12,7 @@ const bound = new WeakSet();
 export function audioPlayer(ref,key) {
   const src = audioSource(ref,base,endpoint);
   if (!src) return '';
-  return `<span class="audio-message" data-audio-key="${esc(key)}"><button type="button" class="audio-play" aria-label="音声を再生" aria-pressed="false">${playIcon}</button><audio hidden preload="none" src="${esc(src)}"></audio></span>`;
+  return `<span class="audio-message" data-audio-key="${esc(key)}"><button type="button" class="audio-play" aria-label="音声を再生" aria-pressed="false">${playIcon}</button><input type="range" min="0" max="1000" value="0" disabled aria-label="再生位置"><select aria-label="再生速度"><option value="1">1倍</option><option value="1.25">1.25倍</option><option value="1.5">1.5倍</option><option value="2">2倍</option></select><audio hidden preload="none" src="${esc(src)}"></audio></span>`;
 }
 
 // Reuse media elements across chat updates instead of restarting their downloads/playback.
@@ -35,6 +35,17 @@ export function bindAudioPlayers(root) {
     if (bound.has(el)) return;
     bound.add(el);
     const audio = el.querySelector('audio'),button = el.querySelector('button');
+    const seek=el.querySelector('input'),speed=el.querySelector('select');
+    const progress=()=>{
+      seek.disabled=!(Number.isFinite(audio.duration)&&audio.duration>0);
+      if(!seek.disabled){
+        seek.value=Math.round(1000*audio.currentTime/audio.duration);
+        seek.setAttribute('aria-valuetext',Math.floor(audio.currentTime)+'秒 / '+Math.ceil(audio.duration)+'秒');
+      }
+    };
+    seek.oninput=()=>{if(!seek.disabled)audio.currentTime=audio.duration*seek.value/1000;};
+    speed.onchange=()=>{audio.defaultPlaybackRate=audio.playbackRate=Number(speed.value);};
+    for(const event of ['timeupdate','durationchange','loadedmetadata'])audio.addEventListener(event,progress);
     let errorShown=false;
     const update = () => {
       const playing = !audio.paused && !audio.ended && !audio.error;

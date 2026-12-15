@@ -32,7 +32,7 @@ let lastReadRaw, lastReadWorld;
 function read(){const raw=localStorage.getItem(WORLD_KEY);if(!raw)return world;if(raw===lastReadRaw)return lastReadWorld;let parsed;try{parsed=JSON.parse(raw);}catch{throw new Error('保存データが読み取れません。制作スタジオからバックアップを復元してください。');}if(!validateWorld(parsed))throw new Error('保存データの形式が不正です。制作スタジオから復元してください。');lastReadRaw=raw;lastReadWorld=parsed;return parsed;}
 async function notifyNew(before,next){
   if(!('Notification' in window)||Notification.permission!=='granted')return;
-  for(const n of next.notices.filter(x=>!before.notices.some(b=>b.id===x.id))){
+  for(const n of next.notices.filter(x=>!x.route.startsWith("sns/")&&!before.notices.some(b=>b.id===x.id))){
     try{const registration=await navigator.serviceWorker?.getRegistration(base.pathname);if(registration)await registration.showNotification(n.title,{body:n.text.slice(0,140),tag:n.id,icon:url('assets/murmur.svg'),data:{url:url(n.route)}});else new Notification(n.title,{body:n.text.slice(0,140),tag:n.id});}catch{/* In-app notices remain available on unsupported browsers. */}
   }
 }
@@ -96,7 +96,7 @@ export async function boot(){
   })();
   return ready;
 }
-export function transact(change,{idle=false}={}){
+export function transact(change,{idle=false,logSend=false}={}){
   const perform=()=>{
     if(idle&&(document.hidden||advancePaused))return null;
     const before=read();const next=change(structuredClone(before),config,Date.now()+before.offset);
@@ -113,6 +113,10 @@ export function transact(change,{idle=false}={}){
     if(idle&&!result)reportBlockedDelivery();else if(result)blockedSince=null;
     // Rendering and media updates must never hold the cross-tab storage lock.
     if(result&&transactionError){const el=document.querySelector('#global-error');if(el?.textContent.startsWith(transactionError))el.remove();transactionError='';}
+    if(logSend&&result?.changed){
+      const sent=result.next.messages.findLast(m=>m.role==='sent');
+      if(sent&&!result.before.messages.some(m=>m.id===sent.id))void import('./playtest.js').then(m=>m.recordSend(sent,result.before.step)).catch(()=>{});
+    }
     if(result?.refresh)emit();if(result?.changed)void notifyNew(result.before,result.next);
     return world;
   };
