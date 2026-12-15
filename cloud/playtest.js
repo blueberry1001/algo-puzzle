@@ -1,12 +1,9 @@
-import {digest} from '../assets/test-key.js';
 export async function playtest(env,data,json){
  const db=env.DB,session='talk';
  const bad=()=>json({error:'記録の形式が正しくありません。'},400);
  const now=Date.now(),cutoff=now-30*86400000;
  const validPlayer=p=>typeof p==='string'&&/^[0-9a-f]{12}$/.test(p);
  if(data?.action==='read'){
-   if(typeof data.key!=='string'||!/^[0-9a-f]{64}$/.test(data.key)||await digest(data.key)!==env.PLAY_READER_HASH)
-     return json({error:'閲覧キーを確認してください。'},403);
    if(data.player&&!validPlayer(data.player))return bad();
    const before=Number.isSafeInteger(data.before)?data.before:Number.MAX_SAFE_INTEGER;
    const sql='SELECT id,player,contact,step,message,sent FROM play_log WHERE session=? AND sent>? AND id<?'+(data.player?' AND player=?':'')+' ORDER BY id DESC LIMIT 100';

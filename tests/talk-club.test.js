@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {chatSend,initialWorld,tickWorld,replyDelay,validateConfig} from '../assets/world.js';
 import {clubSettings} from '../assets/club-content.js';
-import {playtest} from '../cloud/playtest.js';
+import worker from '../cloud/worker.js';
 
 const base=JSON.parse(readFileSync(new URL('../content/scenario.json',import.meta.url)));
 test('speed mode skips delayed and chained reservations only after normal replies',()=>{
@@ -31,7 +31,12 @@ test('preserve legacy accounts and match individual club pages',()=>{
  assert.equal(clubSettings(c,{number:'F456'}),common);
  assert.deepEqual(validateConfig(c),[]);
 });
-test('public STUDIO editing does not grant access to TALK logs',async()=>{
- const status=await playtest({PUBLIC_EDITING:'true'},{action:'read',key:'f'.repeat(64)},(_,status)=>status);
- assert.equal(status,403);
+test('TALK log visibility follows STUDIO editing access without a separate key',async()=>{
+ const read=PUBLIC_EDITING=>worker.fetch(new Request('https://example.org/playtest',{method:'POST',body:JSON.stringify({action:'read'})}),{
+   PUBLIC_EDITING,DB:{prepare:()=>({bind:()=>({all:async()=>({results:[{id:1}]})})})}
+ });
+ assert.equal((await read('false')).status,403);
+ const response=await read('true');
+ assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{results:[{id:1}]});
 });
