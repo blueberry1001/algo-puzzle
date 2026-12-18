@@ -87,7 +87,7 @@ export function matchesRule(r, text, sharedAccount) {
 export function pendingTyping(w,now=Date.now()+(w.offset||0)) {return w.scheduled.find(t=>!t.bodyAfter&&!w.fired.includes(t.id)&&(t.kind==='reply'||now>=t.at-replyDelay(t.text)));}
 export function chatBusy(w,now) { return !!pendingTyping(w,now); }
 function expedited(w,task){
-  return w.speedMode===true && task.id.startsWith('scheduled:') &&
+  return w.speedMode===true && task.speedUp!==false && !task.waitingFor && !task.bodyAfter && (!task.speedAfter||w.fired.includes(task.speedAfter)||!w.scheduled.some(t=>t.id===task.speedAfter)) && task.id.startsWith('scheduled:') &&
     !w.scheduled.some(t=>t.kind==='reply'&&!w.fired.includes(t.id));
 }
 export function hasDueDelivery(w,now) {
@@ -96,7 +96,8 @@ export function hasDueDelivery(w,now) {
   const fired=new Set(w.fired),heads=new Map(),last=new Map();
   for (const m of w.messages) if (m.role==='received') last.set(m.contact,m.at);
   for (const task of w.scheduled) if (!task.waitingFor&&!task.bodyAfter&&!fired.has(task.id)&&(!heads.has(task.contact)||task.at<heads.get(task.contact).at)) heads.set(task.contact,task);
-  return [...heads.values()].some(task=>expedited(w,task)||Math.max(task.at,last.has(task.contact)?last.get(task.contact)+replyDelay(task.text):task.at)<=now);
+  if(w.speedMode&&w.scheduled.some(t=>!fired.has(t.id)&&expedited(w,t)))return true;
+  return [...heads.values()].some(task=>Math.max(task.at,last.has(task.contact)?last.get(task.contact)+replyDelay(task.text):task.at)<=now);
 }
 export function tickWorld(world,c,now) {
   return advanceDraft(clone(world),c,now);
@@ -139,11 +140,14 @@ export function advanceDraft(w,c,now) {
   for(const t of w.scheduled)if(!t.waitingFor&&!t.bodyAfter&&!w.fired.includes(t.id)&&now>=t.at-replyDelay(t.text)&&!w.fired.includes(`typing:${t.id}`))w.fired.push(`typing:${t.id}`);
   const visited=new Set();
   for(const task of [...w.scheduled].sort((a,b)=>a.at-b.at)) if(!task.bodyAfter&&!w.fired.includes(task.id)&&!visited.has(task.contact)) {
-    visited.add(task.contact);
     const last=w.messages.filter(m=>m.contact===task.contact&&m.role==='received').at(-1);
     // Use actual delivery times: overdue replies must not arrive in a burst on reopening.
     const due=Math.max(task.at,last?last.at+replyDelay(task.text):task.at);
-    if(task.waitingFor||(due>now&&!expedited(w,task)))continue;
+    if(task.waitingFor||(due>now&&!expedited(w,task))){
+      if(!w.speedMode)visited.add(task.contact);
+      continue;
+    }
+    visited.add(task.contact);
     w.messages.push({id:task.id,contact:task.contact,role:'received',text:task.text,image:task.image,images:task.images,audio:task.audio,audios:task.audios,videos:task.videos,invite:task.invite,at:now});
     if(!w.contacts.includes(task.contact))w.contacts.push(task.contact);
     if(task.advanceStep&&w.step<100){w.step++;w.steps[w.step]=now;}
@@ -201,9 +205,10 @@ function enqueueReservations(world,rule,contact,sentAt,lastReplyAt,suffix){
     const task={
       id:`scheduled:${rule.id}${index?':part'+index:''}${suffix}`,
       contact:recipient,text:body,image:settings.image,images:settings.images,
-      videos:settings.videos,audios:replyAudios(settings),advanceStep:settings.advanceStep,
+      videos:settings.videos,audios:replyAudios(settings),advanceStep:settings.advanceStep,speedUp:settings.speedUp,
       at:waitsForDelivery?Number.MAX_SAFE_INTEGER:Math.max(earliest,scheduleDue(settings,origin))+padding
     };
+    if(followsPlan&&!waitsForDelivery)task.speedAfter=previous.id;
     if(waitsForDelivery){
       task.waitingFor=previous.id;
       const {type,seconds,minutes,hour,timeWindow}=settings;
@@ -286,7 +291,7 @@ export function validateConfig(c) {
     if(r.fromSteps!==undefined){if(!Array.isArray(r.fromSteps)||!r.fromSteps.length)err('必要な段階を指定してください。');else r.fromSteps.forEach(v=>step(v,r.id));}step(r.fromStep,r.id);step(r.toStep,r.id);if(r.name!==undefined)text(r.name,'ルール名');
     if(!c.contacts.some(a=>a.id===r.contact))err(`${r.id}: 連絡先が存在しません。`);
     if(r.schedules!==undefined&&(!Array.isArray(r.schedules)||r.schedules.length>30)){err('予約返信は30件までです。');continue;}
-    for(const schedule of ruleSchedules(r)){if(!schedule||typeof schedule!=='object'){err('予約返信の形式が不正です。');continue;}if(schedule.timeWindow){const v=schedule.timeWindow;if(![v.startHour,v.endHour].every(h=>Number.isInteger(h)&&h>=0&&h<=23)||!['delay','daily','tomorrow'].includes(v.type)||(v.type==='delay'?(!Number.isFinite(v.seconds)||v.seconds<0):(!Number.isInteger(v.hour)||v.hour<0||v.hour>23)))err('時間帯ごとの予約設定が不正です。');}audio(schedule.audio);if(schedule.audios!==undefined){if(!Array.isArray(schedule.audios)||schedule.audios.length>20)err('音声は20件までです。');else schedule.audios.forEach(audio);}if(schedule.contact&&!c.contacts.some(a=>a.id===schedule.contact))err('予約返信の連絡先が存在しません。');for(const k of ['advanceStep','afterPrevious'])if(schedule[k]!==undefined&&typeof schedule[k]!=='boolean')err('予約返信の設定が不正です。');text(schedule.text,'予約返信');if(!['delay','daily','tomorrow'].includes(schedule.type))err('予約の種類が不正です。');if(schedule.type==='delay'&&(!Number.isFinite(schedule.seconds??schedule.minutes*60)||(schedule.seconds??schedule.minutes*60)<0))err('遅延時間は0以上です。');if(['daily','tomorrow'].includes(schedule.type)&&(!Number.isInteger(schedule.hour)||schedule.hour<0||schedule.hour>23))err('時刻は0〜23です。');}
+    for(const schedule of ruleSchedules(r)){if(!schedule||typeof schedule!=='object'){err('予約返信の形式が不正です。');continue;}if(schedule.timeWindow){const v=schedule.timeWindow;if(![v.startHour,v.endHour].every(h=>Number.isInteger(h)&&h>=0&&h<=23)||!['delay','daily','tomorrow'].includes(v.type)||(v.type==='delay'?(!Number.isFinite(v.seconds)||v.seconds<0):(!Number.isInteger(v.hour)||v.hour<0||v.hour>23)))err('時間帯ごとの予約設定が不正です。');}audio(schedule.audio);if(schedule.audios!==undefined){if(!Array.isArray(schedule.audios)||schedule.audios.length>20)err('音声は20件までです。');else schedule.audios.forEach(audio);}if(schedule.contact&&!c.contacts.some(a=>a.id===schedule.contact))err('予約返信の連絡先が存在しません。');for(const k of ['advanceStep','afterPrevious','speedUp'])if(schedule[k]!==undefined&&typeof schedule[k]!=='boolean')err('予約返信の設定が不正です。');text(schedule.text,'予約返信');if(!['delay','daily','tomorrow'].includes(schedule.type))err('予約の種類が不正です。');if(schedule.type==='delay'&&(!Number.isFinite(schedule.seconds??schedule.minutes*60)||(schedule.seconds??schedule.minutes*60)<0))err('遅延時間は0以上です。');if(['daily','tomorrow'].includes(schedule.type)&&(!Number.isInteger(schedule.hour)||schedule.hour<0||schedule.hour>23))err('時刻は0〜23です。');}
   }
   for(const a of c.contacts){text(a.name,'連絡先名');text(a.initial,'頭文字');step(a.unlockStep,a.id);if(!Array.isArray(a.intro)||!a.intro.every(x=>typeof x==='string'))err('初期メッセージが不正です。');}
   for(const item of [...c.accounts,...c.posts]){for(const key of ['tags','searchKeywords'])if(item[key]!==undefined&&(!Array.isArray(item[key])||item[key].length>(key==='searchKeywords'?2:50)||!item[key].every(v=>typeof v==='string'&&v.trim()&&v.length<=100)))err('管理タグ・検索キーワードが不正です。');}
@@ -296,9 +301,10 @@ export function validateConfig(c) {
     if(item.textWindow){const v=item.textWindow;if(!['keyword','delivery'].includes(v.clock)||![v.start,v.end].every(n=>Number.isInteger(n)&&n>=0&&n<=23)||typeof v.text!=='string'||!v.text.trim()||v.text.length>20000)err('時間帯別の本文と時刻を確認してください。');}
     if(item.videos!==undefined&&(!Array.isArray(item.videos)||item.videos.length>20||!item.videos.every(v=>assetRef(v)&&/\.(mp4|webm)$/.test(v))))err('動画はMP4・WebMを20件まで添付できます。');if(item.audios!==undefined&&(!Array.isArray(item.audios)||item.audios.length>20||!item.audios.every(safeAudio)))err('音声の添付が不正です。');}
   if(c.clubSettings!==undefined){if(!Array.isArray(c.clubSettings)||!c.clubSettings.length)err('会員ページ設定が不正です。');else for(const settings of c.clubSettings){
+ if(settings?.plan!==undefined&&!['Free','Standard','Premium'].includes(settings.plan))err('加入プランが不正です。');
  if(settings?.memberNumber&&c.clubSettings.some(a=>a!==settings&&a.memberNumber===settings.memberNumber))err('通常ログインの会員番号が重複しています。');
  if(settings?.numberKeyword&&settings.nameKeyword&&c.clubSettings.some(a=>a!==settings&&a.numberKeyword===settings.numberKeyword&&a.nameKeyword===settings.nameKeyword))err('ログイン用の会員番号と氏名が重複しています。');
- for(const key of ['numberKeyword','nameKeyword','displayNumber','displayName'])text(settings?.[key],key);if(!settings?.pages||typeof settings.pages!=='object')err('会員ページ本文が不正です。');else for(const page of Object.values(settings.pages)){text(page?.title,'会員ページ見出し');text(page?.text,'会員ページ本文');}}}
+ for(const key of ['numberKeyword','nameKeyword','displayNumber','displayName'])text(settings?.[key],key);if(!settings?.pages||typeof settings.pages!=='object')err('会員ページ本文が不正です。');else for(const page of Object.values(settings.pages)){if(page?.hidden!==undefined&&typeof page.hidden!=='boolean')err('会員ページの表示設定が不正です。');text(page?.title,'会員ページ見出し');text(page?.text,'会員ページ本文');}}}
   const handles=new Set();
   for(const a of c.accounts){if(a.searchOnly!==undefined&&typeof a.searchOnly!=='boolean')err('検索限定の設定が不正です。');if(!/^[A-Za-z0-9_]{6,16}$/.test(a.handle)||handles.has(String(a.handle).toLowerCase()))err('SNSのIDは重複しない英数字・_の6〜16文字です。');handles.add(String(a.handle).toLowerCase());if(a.id==='player')err('playerはプレイヤー専用IDです。');text(a.name,'アカウント名');text(a.handle,'ハンドル');text(a.bio,'自己紹介');text(a.initial,'頭文字');if(!safeImage(a.icon)||!safeImage(a.header))err('アカウント画像はmedia/内のパスまたは450KB以内のPNG・JPEG・WebPです。');}
   for(const t of c.threads){text(t.title,'スレッド名');if(!Array.isArray(t.comments)){err('comments は配列です。');continue;}for(const m of t.comments){if(!m||typeof m!=='object'){err('コメントの形式が不正です。');continue;}text(m.text,'コメント');text(m.uid,'ID');text(m.name,'投稿者');}}

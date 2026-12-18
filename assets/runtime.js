@@ -114,7 +114,7 @@ export function transact(change,{idle=false,logSend=false}={}){
     // Rendering and media updates must never hold the cross-tab storage lock.
     if(result&&transactionError){const el=document.querySelector('#global-error');if(el?.textContent.startsWith(transactionError))el.remove();transactionError='';}
     if(logSend&&result?.changed){
-      const sent=result.next.messages.findLast(m=>m.role==='sent');
+      const sent=result.next.messages.slice().reverse().find(m=>m.role==='sent');
       if(sent&&!result.before.messages.some(m=>m.id===sent.id))void import('./playtest.js').then(m=>m.recordSend(sent,result.before.step)).catch(()=>{});
     }
     if(result?.refresh)emit();if(result?.changed)void notifyNew(result.before,result.next);

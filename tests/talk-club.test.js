@@ -40,3 +40,29 @@ test('TALK log visibility follows STUDIO editing access without a separate key',
  assert.equal(response.status,200);
  assert.deepEqual(await response.json(),{results:[{id:1}]});
 });
+test('speed settings are per reservation, preserving dependencies and normal mode',()=>{
+ const c={...base,rules:[{id:'mix',contact:'haru',fromStep:0,toStep:1,keywords:['go'],replies:[{text:'first'}],schedules:[
+  {type:'delay',seconds:600,text:'wait',speedUp:false},
+  {type:'delay',seconds:100,text:'dependent',afterPrevious:true},
+  {type:'delay',seconds:900,text:'fast',speedUp:true}
+ ]}]};
+ const now=Date.now();
+ const start=chatSend(initialWorld(c,now),c,'haru','go',now);
+ const normal=tickWorld(start,c,now+3000);
+ assert.equal(tickWorld(normal,c,now+6000).messages.at(-1).text,'first');
+ normal.speedMode=true;
+ const fast=tickWorld(normal,c,now+6000);
+ assert.equal(fast.messages.at(-1).text,'fast');
+ assert.equal(tickWorld(fast,c,now+10000).messages.length,3);
+ const waited=tickWorld(fast,c,now+610000);
+ assert.equal(waited.messages.at(-1).text,'wait');
+ assert.equal(tickWorld(waited,c,now+611000).messages.at(-1).text,'dependent');
+});
+test('read MP3 metadata without decoding the full audio',async()=>{
+ const {mp3HeaderDuration}=await import('../assets/audio-assets.js');
+ const bytes=new Uint8Array(900);
+ for(const at of [0,417])bytes.set([255,251,144,0],at);
+ bytes.set([88,105,110,103,0,0,0,1,0,0,7,122],36);
+ assert.equal(Math.round(mp3HeaderDuration(bytes)),50);
+ assert.equal(mp3HeaderDuration(bytes.slice(0,10)),0);
+});

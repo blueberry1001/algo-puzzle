@@ -33,3 +33,29 @@ export function isMp3(bytes) {
   }
   return false;
 }
+
+// Some mobile browsers defer audio metadata until the first user gesture.
+// Read the frame count from the Xing/Info header without downloading the track.
+export function mp3HeaderDuration(bytes,totalBytes){
+ let start=0;
+ if(bytes[0]===73&&bytes[1]===68&&bytes[2]===51){
+   start=10+bytes.slice(6,10).reduce((n,b)=>128*n+b,0);
+ }
+ const data=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+ for(let at=start;at<Math.min(bytes.length-4,start+1024);at++){
+   const first=frame(bytes,at);
+   if(!first)continue;
+   const second=frame(bytes,at+first.length);
+   if(!second||first.version!==second.version||first.sampleRate!==second.sampleRate)continue;
+   const samples=first.version===3?1152:576;
+   const mono=(bytes[at+3]>>6)===3;
+   const xing=at+4+(first.version===3?(mono?17:32):(mono?9:17));
+   if(xing+12<=bytes.length&&[0x58696e67,0x496e666f].includes(data.getUint32(xing))&&(data.getUint32(xing+4)&1)){
+     return data.getUint32(xing+8)*samples/first.sampleRate;
+   }
+   if(at+54<=bytes.length&&data.getUint32(at+36)===0x56425249)return data.getUint32(at+50)*samples/first.sampleRate;
+   if(totalBytes>at&&Math.abs(first.length-second.length)<=1)return (totalBytes-at)/first.length*samples/first.sampleRate;
+   break;
+ }
+ return 0;
+}
